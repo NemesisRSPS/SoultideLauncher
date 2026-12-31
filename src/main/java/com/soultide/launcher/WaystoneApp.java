@@ -569,6 +569,7 @@ public final class WaystoneApp extends JFrame {
         }
         List<String> cmd = new ArrayList<>();
         cmd.add(java);
+        cmd.add("-XX:+IgnoreUnrecognizedVMOptions"); // old games leave Java settings behind (_JAVA_OPTIONS) that newer Javas refuse to start with
         ownJar().ifPresent(p -> cmd.add("-DlauncherJar=" + p)); // a client's own "update available" notice can reopen Waystone
         cmd.add("-jar");
         cmd.add(jarPath(s, ch).toString());

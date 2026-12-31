@@ -12,6 +12,8 @@ on:
       # Mac installer test builds (2026-11-20): only the macOS jobs run here, and their disk images are workflow
       # artifacts - nothing is released and no player is offered an update.
       - mac-installer
+      # The same for Windows (2026-12-31): the installer is built, installed and opened on a clean machine, nothing is released.
+      - windows-installer
 
 permissions:
   contents: write
@@ -80,7 +82,9 @@ jobs:
   # the SAME release the jar job just created, rather than a separate release.
   build-windows-installer:
     needs: build-and-release
+    if: always() && (needs.build-and-release.result == 'success' || (github.ref == 'refs/heads/windows-installer' && needs.build-and-release.result == 'skipped'))
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -109,10 +113,23 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Download the jar already published to this release
+      # Only the launcher's jar goes in "input": with --input . the whole checkout (and a second Java 8, all of it on the
+      # launcher's own classpath) was packed into every install until v0.0.23.
+      - name: The launcher jar (the release's on master, built here on the test branch)
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download "${{ needs.build-and-release.outputs.tag }}" -p SoultideLauncher.jar --repo ${{ github.repository }}
+        run: |
+          New-Item -ItemType Directory input | Out-Null
+          if ("${{ github.ref }}" -eq "refs/heads/master") {
+            gh release download "${{ needs.build-and-release.outputs.tag }}" -p SoultideLauncher.jar --repo ${{ github.repository }} -D input
+          } else {
+            Set-Content -NoNewline src/main/resources/launcher-version.txt "v0.0.99"
+            $env:JAVA_HOME = $env:JAVA_HOME_8_X64
+            mvn -B -q package
+            Copy-Item (Get-ChildItem target\*.jar -Exclude original-*,*-sources.jar | Select-Object -First 1) input\SoultideLauncher.jar
+          }
+          if (-not (Test-Path input\SoultideLauncher.jar)) { throw "no launcher jar" }
 
       - name: Stage the JDK 8 bundle for --app-content
         shell: pwsh
@@ -140,8 +157,9 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ needs.build-and-release.outputs.tag }}".TrimStart('v')
+          if (-not $version) { $version = "0.0.99" }
           jpackage `
-            --input . `
+            --input input `
             --name Waystone `
             --main-jar SoultideLauncher.jar `
             --main-class com.soultide.launcher.WaystoneApp `
@@ -154,6 +172,7 @@ jobs:
             --add-modules java.se,jdk.unsupported,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.zipfs,jdk.charsets,jdk.localedata,jdk.accessibility,jdk.management,jdk.net,jdk.jfr `
             --jlink-options "--strip-debug --no-man-pages --no-header-files" `
             --java-options "-Dsun.java2d.d3d=false" `
+            --java-options "-XX:+IgnoreUnrecognizedVMOptions" `
             --add-launcher "Waystone Troubleshoot=packaging/troubleshoot.properties" `
             --win-shortcut `
             --win-menu `
@@ -168,7 +187,53 @@ jobs:
           Copy-Item $exe.FullName Waystone-Setup.exe
           Copy-Item $exe.FullName SoultideLauncher-Setup.exe
 
+      # Installs over the previous release as a player would, then opens it: plainly, and with the old Java settings
+      # (_JAVA_OPTIONS from older games) that stopped it before. No window, no upload.
+      - name: Install it and check that it opens
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Install($exe) {
+            $p = Start-Process $exe -ArgumentList "/qn" -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "installing $exe failed: $($p.ExitCode)" }
+          }
+          gh release download v0.0.23 -p Waystone-Setup.exe -D old --repo ${{ github.repository }}
+          Install (Resolve-Path old\Waystone-Setup.exe).Path
+          Install (Resolve-Path Waystone-Setup.exe).Path
+          $dir = "$env:ProgramFiles\Waystone"
+          Get-ChildItem $dir, "$dir\app" | Format-Table FullName, Length
+          Get-Content "$dir\app\Waystone.cfg"
+          if (-not (Test-Path "$dir\client-jdk8\bin\javaw.exe")) { throw "client-jdk8 is missing" }
+          if (Test-Path "$dir\app\src") { throw "the old files are still there" }
+          $log = "$env:USERPROFILE\SoultideCache\waystone.log"
+          foreach ($exe in "Waystone.exe", "Waystone Troubleshoot.exe") {
+            foreach ($old in "", "-XX:MaxPermSize=256m -XX:+UseConcMarkSweepGC") {
+              Remove-Item $log -ErrorAction SilentlyContinue
+              $env:_JAVA_OPTIONS = $old
+              Start-Process "$dir\$exe"
+              $ok = $false
+              for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+                Start-Sleep 1
+                $ok = (Test-Path $log) -and ((Get-Content $log -Raw) -match "window shown")
+              }
+              Write-Host "== $exe with '$old': opened $ok"
+              if (Test-Path $log) { Get-Content $log }
+              Get-Process Waystone* -ErrorAction SilentlyContinue | Stop-Process -Force
+              Start-Sleep 1
+              if (-not $ok) { throw "$exe did not open" }
+            }
+          }
+
+      - name: Keep the test build
+        if: github.ref != 'refs/heads/master'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Waystone-Setup
+          path: Waystone-Setup.exe
+
       - name: Upload installer to the release
+        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.build-and-release.outputs.tag }}" Waystone-Setup.exe SoultideLauncher-Setup.exe --clobber --repo ${{ github.repository }}
@@ -179,7 +244,7 @@ jobs:
   # Apple Developer ID (none yet), so players open it once with right-click > Open (or Privacy & Security > Open Anyway).
   build-mac-installer:
     needs: build-and-release
-    if: always() && (needs.build-and-release.result == 'success' || (github.ref != 'refs/heads/master' && needs.build-and-release.result == 'skipped'))
+    if: always() && (needs.build-and-release.result == 'success' || (github.ref == 'refs/heads/mac-installer' && needs.build-and-release.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
