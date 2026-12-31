@@ -165,6 +165,7 @@ public final class WaystoneApp extends JFrame {
         sp.getViewport().setBackground(PANEL);
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         sp.getVerticalScrollBar().setUnitIncrement(16);
+        slim(sp, PANEL);
         side.add(sp, BorderLayout.CENTER);
         JLabel foot = new JLabel("<html><div style='width:240px'>Every world, one launcher.</div></html>");
         foot.setForeground(new Color(110, 102, 128));
@@ -190,6 +191,7 @@ public final class WaystoneApp extends JFrame {
         sp.getViewport().setBackground(BG);
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         sp.getVerticalScrollBar().setUnitIncrement(16);
+        slim(sp, BG);
         m.add(sp, BorderLayout.CENTER);
         m.add(actionBar(), BorderLayout.SOUTH);
         return m;
@@ -384,7 +386,7 @@ public final class WaystoneApp extends JFrame {
     }
 
     private static JLabel text(String s, Color c, float size, boolean bold) {
-        JLabel l = new JLabel("<html><div style='width:600px'>" + esc(s).replace("\n", "<br>") + "</div></html>");
+        JLabel l = new JLabel("<html><div style='width:505px'>" + esc(s).replace("\n", "<br>") + "</div></html>");
         l.setForeground(c);
         l.setFont(l.getFont().deriveFont(bold ? Font.BOLD : Font.PLAIN, size));
         l.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -847,6 +849,46 @@ public final class WaystoneApp extends JFrame {
         public boolean getScrollableTracksViewportHeight() {
             return false;
         }
+    }
+
+    /** A thin dark scroll bar without arrows, in place of the system's white one. */
+    private static void slim(JScrollPane sp, Color track) {
+        JScrollBar bar = sp.getVerticalScrollBar();
+        bar.setPreferredSize(new Dimension(10, 0));
+        bar.setBackground(track);
+        bar.setBorder(BorderFactory.createEmptyBorder());
+        bar.setUI(new javax.swing.plaf.basic.BasicScrollBarUI() {
+            @Override
+            protected JButton createDecreaseButton(int orientation) {
+                return none();
+            }
+
+            @Override
+            protected JButton createIncreaseButton(int orientation) {
+                return none();
+            }
+
+            private JButton none() {
+                JButton b = new JButton();
+                b.setPreferredSize(new Dimension(0, 0));
+                return b;
+            }
+
+            @Override
+            protected void paintTrack(Graphics g, JComponent c, Rectangle r) {
+                g.setColor(track);
+                g.fillRect(r.x, r.y, r.width, r.height);
+            }
+
+            @Override
+            protected void paintThumb(Graphics g0, JComponent c, Rectangle r) {
+                Graphics2D g = (Graphics2D) g0.create();
+                aa(g);
+                g.setColor(isDragging || isThumbRollover() ? new Color(104, 94, 132) : new Color(66, 58, 86));
+                g.fillRoundRect(r.x + 2, r.y + 2, r.width - 4, r.height - 4, r.width - 4, r.width - 4);
+                g.dispose();
+            }
+        });
     }
 
     /** A news post. */
