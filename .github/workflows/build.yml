@@ -116,20 +116,19 @@ jobs:
       # Only the launcher's jar goes in "input": with --input . the whole checkout (and a second Java 8, all of it on the
       # launcher's own classpath) was packed into every install until v0.0.23.
       - name: The launcher jar (the release's on master, built here on the test branch)
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          New-Item -ItemType Directory input | Out-Null
-          if ("${{ github.ref }}" -eq "refs/heads/master") {
+          mkdir -p input
+          if [ "${{ github.ref }}" = "refs/heads/master" ]; then
             gh release download "${{ needs.build-and-release.outputs.tag }}" -p SoultideLauncher.jar --repo ${{ github.repository }} -D input
-          } else {
-            Set-Content -NoNewline src/main/resources/launcher-version.txt "v0.0.99"
-            $env:JAVA_HOME = $env:JAVA_HOME_8_X64
-            mvn -B -q package
-            Copy-Item (Get-ChildItem target\*.jar -Exclude original-*,*-sources.jar | Select-Object -First 1) input\SoultideLauncher.jar
-          }
-          if (-not (Test-Path input\SoultideLauncher.jar)) { throw "no launcher jar" }
+          else
+            echo -n "v0.0.99" > src/main/resources/launcher-version.txt
+            JAVA_HOME="$JAVA_HOME_8_X64" mvn -B -q package
+            cp "$(find target -maxdepth 1 -name '*.jar' ! -name '*-sources.jar' ! -name 'original-*.jar' | head -1)" input/SoultideLauncher.jar
+          fi
+          unzip -p input/SoultideLauncher.jar launcher-version.txt
 
       - name: Stage the JDK 8 bundle for --app-content
         shell: pwsh
@@ -207,6 +206,8 @@ jobs:
           if (-not (Test-Path "$dir\client-jdk8\bin\javaw.exe")) { throw "client-jdk8 is missing" }
           if (Test-Path "$dir\app\src") { throw "the old files are still there" }
           $log = "$env:USERPROFILE\SoultideCache\waystone.log"
+          $tag = "${{ needs.build-and-release.outputs.tag }}"
+          if (-not $tag) { $tag = "v0.0.99" }
           foreach ($exe in "Waystone.exe", "Waystone Troubleshoot.exe") {
             foreach ($old in "", "-XX:MaxPermSize=256m -XX:+UseConcMarkSweepGC") {
               Remove-Item $log -ErrorAction SilentlyContinue
@@ -218,10 +219,12 @@ jobs:
                 $ok = (Test-Path $log) -and ((Get-Content $log -Raw) -match "window shown")
               }
               Write-Host "== $exe with '$old': opened $ok"
-              if (Test-Path $log) { Get-Content $log }
+              $said = if (Test-Path $log) { Get-Content $log -Raw } else { "" }
+              Write-Host $said
               Get-Process Waystone* -ErrorAction SilentlyContinue | Stop-Process -Force
               Start-Sleep 1
               if (-not $ok) { throw "$exe did not open" }
+              if (-not $said.Contains("Waystone $tag starting")) { throw "it doesn't know it is $tag" }
             }
           }
 
