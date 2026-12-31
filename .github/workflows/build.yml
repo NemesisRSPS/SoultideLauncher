@@ -128,7 +128,6 @@ jobs:
             JAVA_HOME="$JAVA_HOME_8_X64" mvn -B -q package
             cp "$(find target -maxdepth 1 -name '*.jar' ! -name '*-sources.jar' ! -name 'original-*.jar' | head -1)" input/SoultideLauncher.jar
           fi
-          unzip -p input/SoultideLauncher.jar launcher-version.txt
 
       - name: Stage the JDK 8 bundle for --app-content
         shell: pwsh
